@@ -1203,6 +1203,46 @@ test('a session that finished since you last looked says unseen, until you open 
   await ui.unmount()
 })
 
+test('a session started in the wrong folder moves to another project, its subsessions with it, for every board', async ($, on) => {
+  const saved = INDEX.sessions
+  INDEX.sessions = [
+    sess('Wrong place', { project: 'webapp', last: NOW - H }),
+    sess('Its child', { project: 'mobile', parent: 'Wrong place', last: NOW - H }),
+    sess('Mobile work', { project: 'mobile', last: NOW - 2 * H }),
+  ] as any
+  const store: Record<string, unknown> = {}
+  for (const k of Object.keys(disk)) delete disk[k]
+  try {
+    await start($, on, store)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    const sectionOf = async (id: string) => {
+      const headings = (await ui.findAll({ type: 'Text', text: /^\S.* · active / })).map((t: any) => t.text.split(' ')[0])
+      return headings
+    }
+    expect(await sectionOf('')).toEqual(['webapp', 'mobile'])
+    await ui.press({ key: 'u-Wrong place' })
+    await ui.press({ key: 'mv-Wrong place' })
+    await ui.press({ key: 'mvto-Wrong place-mobile' })
+    expect(store.moves).toEqual({ 'Wrong place': 'mobile' })
+    // now only mobile has sessions: the moved one and its child are listed there
+    expect(await sectionOf('')).toEqual(['mobile'])
+    // still open where it went; folded, its line and its child under it
+    expect(await ui.find({ key: 'c-Wrong place' })).toBeDefined()
+    await ui.press({ key: 't-Wrong place' })
+    expect(await ui.find({ key: 'row-Wrong place' })).toBeDefined()
+    expect(await ui.find({ key: 'sl-Wrong place>Its child' })).toBeDefined()
+    // and back again
+    await ui.press({ key: 'u-Wrong place' })
+    await ui.press({ key: 'mv-Wrong place' })
+    await ui.press({ key: 'mvback-Wrong place' })
+    expect(store.moves).toEqual({})
+    await ui.unmount()
+  } finally {
+    INDEX.sessions = saved
+    for (const k of Object.keys(disk)) delete disk[k]
+  }
+})
+
 test('⌄ after a title lists all its subsessions, indented a step per level, as the sidebar does', async ($, on) => {
   const saved = INDEX.sessions
   const old = NOW - 20 * 24 * H

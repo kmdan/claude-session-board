@@ -96,16 +96,23 @@ function listsOf(all: Sess[]) {
   return lists
 }
 
-// The sessions with Tidy up's hidden ones counted as archived (here only: the
-// app keeps them). Worked out once per list and hidden set: the same pair gives
-// the very same list, so the per-list work above is reused.
+// The sessions as the board files them: Tidy up's hidden ones counted as
+// archived (here only: the app keeps them), and the ones you moved under the
+// project you chose. Worked out once per list, hidden set and moves: the same
+// gives the very same list, so the per-list work above is reused.
 let hiddenMemo = { src: undefined as Sess[] | undefined, key: '', out: [] as Sess[] }
 
-function withHidden(src: Sess[], hidden: Record<string, number>): Sess[] {
-  const key = Object.keys(hidden).sort().join(',')
+function withHidden(src: Sess[], hidden: Record<string, number>, moves: Record<string, string>): Sess[] {
+  const key = `${Object.keys(hidden).sort().join(',')}|${Object.entries(moves).sort().join(',')}`
   if (hiddenMemo.src === src && hiddenMemo.key === key) return hiddenMemo.out
-  // hidden only while it stays as it was: one that moves again (asks you, works) comes back
-  const out = key ? src.map(s => (hidden[s.id] && !s.archived && s.last <= hidden[s.id] ? { ...s, archived: true, hidden: true } : s)) : src
+  const out = key !== '|' ? src.map(s => {
+    let o = s
+    // moved: filed under the chosen project; the folder's own is kept to show and to undo
+    if (moves[s.id] && moves[s.id] !== s.project) o = { ...o, project: moves[s.id], movedFrom: s.project }
+    // hidden only while it stays as it was: one that moves again (asks you, works) comes back
+    if (hidden[s.id] && !s.archived && s.last <= hidden[s.id]) o = { ...o, archived: true, hidden: true }
+    return o
+  }) : src
   hiddenMemo = { src, key, out }
   return out
 }
@@ -126,11 +133,11 @@ export async function readDrawing($: $T, e: Parameters<$T['ui']['resolve']>[0]) 
   // how many rows the pane shows at once: a list standing alone fills them
   const bodyRows = (e.props as { scroll?: { bodyRows?: number } }).scroll?.bodyRows ?? 40
   const ix = await readIndex($)
-  const { ui, marks, moved, opening, answered, seen, fullText, hereInfo, hidden } = await readShared($)
+  const { ui, marks, moved, opening, answered, seen, fullText, hereInfo, hidden, moves } = await readShared($)
   const now = Date.now()
 
   const setUi = (fn: (u: Ui) => Ui) => background($, updateUi($, fn))
-  const all = withHidden(ix.sessions, hidden)
+  const all = withHidden(ix.sessions, hidden, moves)
   // the ones still hidden (one that moved again is back on the board)
   const hiddenIds = all.filter(s => s.hidden).map(s => s.id)
   selfCli ??= await $.session.id()
@@ -246,6 +253,8 @@ export async function readDrawing($: $T, e: Parameters<$T['ui']['resolve']>[0]) 
   const weekCount: Record<string, number> = {}
   for (const s of all) if (!s.archived && now - s.last < 7 * 86_400_000) weekCount[chipOf(s.project)] = (weekCount[chipOf(s.project)] ?? 0) + 1
   const chips = Object.entries(weekCount).sort((a, b) => b[1] - a[1]).map(([p]) => p)
+  // where a session can be moved to: every project with a session on the board, last active first
+  const projectsByRecent = [...new Set(sorted.filter(s => !s.archived).map(s => chipOf(s.project)))]
 
   const recentTrail = byTouched.filter(s => !here || s.id !== here.id).slice(0, 30).map(s => s.id)
   const trail = await trailOf($, here?.id)
@@ -314,7 +323,7 @@ export async function readDrawing($: $T, e: Parameters<$T['ui']['resolve']>[0]) 
     all, byId, byCli, kidsOf, here, hereChain, find, chat, st,
     finishedForYou, isUnseen, waitsForYou, isFresh, hasReported, asksYou, isPageOpen, openPages, borderOf,
     inChip, inProject, listed, groups, topLevel, chips, recentTrail, trail, backTo, hereInfo,
-    tidy, famLast, inWorktree, isTicked, waiting, next, looked, hiddenIds, hiddenCount: hiddenIds.length, rankFound, saidTop,
+    tidy, famLast, inWorktree, isTicked, waiting, next, looked, hiddenIds, hiddenCount: hiddenIds.length, rankFound, saidTop, projectsByRecent,
   }
 }
 

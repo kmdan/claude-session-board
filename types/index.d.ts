@@ -64,6 +64,8 @@ export type Sess = {
   running: boolean
   /** taken off the board by Tidy up (the board then counts it as archived; the app does not) */
   hidden?: boolean
+  /** the folder's own project, when you moved the session to another one on the board */
+  movedFrom?: string
 }
 
 export type Index = {
@@ -181,6 +183,8 @@ declare module 'claude-code' {
       hereInfo: HereInfo
       /** sessions Tidy up took off the board (the app keeps them), by id: when */
       hidden: Record<string, number>
+      /** sessions you moved to another project than their folder's, by id: that project */
+      moves: Record<string, string>
     }
   }
 }

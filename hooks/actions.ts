@@ -2,7 +2,7 @@
 import type { Answered, Mark, Marks, QPage } from '../types'
 import { pageSig, setMark } from './board'
 import {
-  background, flushUse, glow, live, logUse, placement, readIndex, readQuery, readSeen, setAnswered, setHidden, setIndex, setMarks, setSeen,
+  background, flushUse, glow, live, logUse, placement, readIndex, readQuery, readSeen, setAnswered, setHidden, setIndex, setMarks, setMoves, setSeen,
   updateOpening, updateUi,
 } from './state'
 import type { $T } from './state'
@@ -115,6 +115,22 @@ export async function hideMany($: $T, ids: string[], on: boolean): Promise<void>
   await $.store.set('hidden', next)
   await setHidden($, next)
   $.ui.toast(on ? `Hid ${ids.length} session${ids.length === 1 ? '' : 's'} from the board (Tidy up: Unhide)` : `${ids.length} back on the board`)
+}
+
+/**
+ * Files a session under another project than its folder's (one started in the
+ * wrong place), or with null back under its folder's. Kept in the store, so
+ * every session's board shows it there; its subsessions follow it.
+ */
+export async function moveProject($: $T, id: string, project: string | null, title = ''): Promise<void> {
+  logUse('move-project', { id, to: project ?? '(folder)' })
+  const stored = ((await $.store.get('moves')) as Record<string, string> | undefined) ?? {}
+  const next = { ...stored }
+  if (project) next[id] = project
+  else delete next[id]
+  await $.store.set('moves', next)
+  await setMoves($, next)
+  $.ui.toast(project ? `Moved to ${project}${title ? `: ${title}` : ''}` : `Back under its folder${title ? `: ${title}` : ''}`)
 }
 
 /**

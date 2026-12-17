@@ -37,6 +37,13 @@ export async function setHidden($: $T, next: Record<string, number>): Promise<vo
   await update($, hiddenAtom, () => next)
 }
 
+// sessions you moved to another project than their folder's (one started in the wrong place)
+const movesAtom = atom({ plugin: 'session-board', key: 'moves' } as const, {} as Record<string, string>)
+
+export async function setMoves($: $T, next: Record<string, string>): Promise<void> {
+  await update($, movesAtom, () => next)
+}
+
 // the top line: this session's branch, changes and context fill
 const hereInfoAtom = atom({ plugin: 'session-board', key: 'hereInfo' } as const, { cwd: '' } as HereInfo)
 
@@ -50,6 +57,7 @@ export async function readShared($: $T) {
   return {
     hereInfo: (await read($, hereInfoAtom)) ?? { cwd: '' },
     hidden: (await read($, hiddenAtom)) ?? {},
+    moves: (await read($, movesAtom)) ?? {},
     ui: await read($, uiAtom),
     marks: (await read($, marksAtom)) ?? {},
     moved: (await read($, movedAtom)) ?? {},
@@ -261,6 +269,8 @@ export async function loadStored($: $T): Promise<void> {
   if (seen) await update($, seenAtom, cur => same(cur, seen))
   const hidden = (await $.store.get('hidden')) as Record<string, number> | undefined
   if (hidden) await update($, hiddenAtom, cur => same(cur, hidden))
+  const moves = (await $.store.get('moves')) as Record<string, string> | undefined
+  if (moves) await update($, movesAtom, cur => same(cur, moves))
   // board settings that hold in every session (the Waiting strip folded or not)
   const prefs = (await $.store.get('prefs')) as { waitingFolded?: boolean } | undefined
   if (prefs?.waitingFolded !== undefined) {

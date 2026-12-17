@@ -1,7 +1,7 @@
 // A session as it is drawn: its card, its quiet line, the rows on its rail.
 import type { Media, Sess, Ui } from '../types'
 import { ago, baseName, isWorking, overlaps, projectColor, projectLabel } from './board'
-import { hideMany, mark, markAnswered, markSeen, openFile, openSession, reveal } from './actions'
+import { hideMany, mark, markAnswered, markSeen, moveProject, openFile, openSession, reveal } from './actions'
 import { ACCENT, chipOf, DOT, HERE, PULSE_WORKING, READY, short, stateWord, WORKING } from './draw'
 import type { Drawing } from './draw'
 import { background, live, logUse } from './state'
@@ -339,7 +339,35 @@ export function makeCards($: $T, d: Drawing) {
               {marks[s.id] && <Button key={`x-${path}`} label="Auto" onPress={() => background($, mark($, s.id, null, s.title))} />}
               {/* found by search though Tidy up hid it: one click puts it back on the board */}
               {s.hidden && <Button key={`uh-${path}`} label="Unhide" onPress={() => background($, hideMany($, [s.id], false))} />}
+              {/* a session started in the wrong folder: file it (and its subsessions) under another project */}
+              <Button key={`mv-${path}`} variant={ui.shown[`mv-${path}`] ? 'primary' : 'secondary'} label="Move to project"
+                onPress={() => setUi(u => ({ ...u, shown: { ...u.shown, [`mv-${path}`]: !u.shown[`mv-${path}`] } }))} />
             </Box>
+            {ui.shown[`mv-${path}`] && (
+              <Box flexDirection="column" marginTop={1}>
+                <Text dimColor wrap="wrap">
+                  {s.movedFrom
+                    ? `Its folder is ${projectLabel(s.movedFrom)}; it is filed under ${projectLabel(s.project)}.`
+                    : `Its folder is ${projectLabel(s.project)}. File it, with its subsessions, under:`}
+                </Text>
+                <Box flexDirection="row" flexWrap="wrap" gap={1} marginTop={1}>
+                  {d.projectsByRecent.filter(p => p !== chipOf(s.project)).slice(0, 12).map(p => (
+                    <Button key={`mvto-${path}-${p}`} variant="secondary" label={projectLabel(p)}
+                      onPress={() => {
+                        background($, moveProject($, s.id, p === s.movedFrom ? null : p, s.title))
+                        setUi(u => ({ ...u, shown: { ...u.shown, [`mv-${path}`]: false } }))
+                      }} />
+                  ))}
+                  {s.movedFrom && (
+                    <Button key={`mvback-${path}`} variant="secondary" label={`Back to ${projectLabel(s.movedFrom)}`}
+                      onPress={() => {
+                        background($, moveProject($, s.id, null, s.title))
+                        setUi(u => ({ ...u, shown: { ...u.shown, [`mv-${path}`]: false } }))
+                      }} />
+                  )}
+                </Box>
+              </Box>
+            )}
           </Box>
         )}
       </Box>
