@@ -168,6 +168,42 @@ export type HereInfo = {
   context?: number
 }
 
+/** One heavy job of the machine's queue (scripts/jobs.py). */
+export type Job = {
+  id: number
+  project: string
+  session: string
+  /** the session it was started from, by either of its ids */
+  sid: string
+  name: string
+  gpu: boolean
+  cores: number
+  priority: number
+  state: 'waiting' | 'running' | 'done' | 'lost'
+  /** why it still waits */
+  why: string
+  code: number | null
+  /** epoch ms: queued, started or ended, by its state */
+  since: number
+}
+
+export type JobsStatus = {
+  at: number
+  /** the whole machine: percent, and GB in use of the total; what could not be read is missing */
+  load: { cpu?: number; ram?: number; ramTotal?: number; gpu?: number; vram?: number; vramTotal?: number }
+  /** the thread budget for jobs, and how much of it running jobs declared */
+  cores: number
+  used: number
+  /** projects that start nothing new */
+  paused: string[]
+  /** heavy commands outside the queue are refused */
+  guard: boolean
+  jobs: Job[]
+  last: Job[]
+  /** lines of another GPU queue this one respects */
+  other: { session: string; job: string; priority: number; state: 'running' | 'waiting' }[]
+}
+
 /** Sessions that just moved or changed state, and how bright their glow still is (3 = brightest). */
 export type Moved = Record<string, number>
 
@@ -185,6 +221,8 @@ declare module 'claude-code' {
       hidden: Record<string, number>
       /** sessions you moved to another project than their folder's, by id: that project */
       moves: Record<string, string>
+      /** the machine's load and its job queue, as scripts/jobs.py last said; null before that */
+      jobs: JobsStatus | null
     }
   }
 }

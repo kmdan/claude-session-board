@@ -11,6 +11,7 @@ import { openSession, savePaste, stepTrail } from './actions'
 import { makeCards } from './cards'
 import { PULSE_WORKING, READY, readDrawing, short } from './draw'
 import { openBoard, quickTick, refresh, refreshHereInfo, searchText, tick } from './indexing'
+import { jobsStrip, loadHeavy, readJobs, refreshJobs, refuseHeavy } from './jobs'
 import { background, flushUse, live, logUse, PANE } from './state'
 import { makeViews } from './views'
 
@@ -24,7 +25,9 @@ export const register: Register = on => {
       background($, quickTick($))
       // the top line's branch and changes follow a commit made with no click on the board
       if (live.isShown && live.hereInfoCwd) background($, refreshHereInfo($, live.hereInfoCwd))
+      background($, refreshJobs($))
     })
+    background($, loadHeavy($))
     $.clock.every(120_000, () => {
       background($, tick($))
     })
@@ -40,6 +43,18 @@ export const register: Register = on => {
     })
     return started
   })
+
+  // A listed heavy program (jobs.config.json) runs through the machine's one queue:
+  // started around it, it is refused with the command to use instead. Anything that
+  // goes wrong here lets the command run: this must never stand in a session's way.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const deny = await refuseHeavy($, e.command)
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => next(e))
+  on('tool.call', { tool: 'PowerShell' }, async ($, e, next) => {
+    const deny = await refuseHeavy($, e.command)
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => next(e))
 
   on('session.attach', async ($, e, next) => {
     const attached = await next(e)
@@ -236,6 +251,7 @@ export const register: Register = on => {
         )}
         <Box marginTop={1} />
 
+        {ui.view === 'board' && ui.query === '' && jobsStrip($, d, await readJobs($))}
         {view()}
         <Text dimColor wrap="truncate-end">{ix.note}</Text>
       </Box>

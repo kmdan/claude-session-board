@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { isOpenPage, pageSig, startOfDay, stateOf } from './board'
+import { findHeavy, refusal } from './heavy'
 
 const PANE = {
   plugin: 'session-board',
@@ -60,6 +61,8 @@ let quickRows: Record<string, unknown>[] = [] // what the 20-second check finds 
 let draws = 0 // a drawing reads the trail once: how often the board was drawn
 const archived: string[] = [] // sessions the app was asked to archive
 // what the indexer says of the Here session's working copy (empty: not a repo)
+const asked = new Set<string>() // every file the mod tried to read
+let jobsStatus: Record<string, unknown> | null = null // what scripts/jobs.py says of the machine and its queue
 const GIT = { branch: 'main', ahead: 1, behind: 0, plus: 1234, minus: 56, files: 7 }
 let gitState: Record<string, unknown> = GIT
 let closed = 0
@@ -86,6 +89,7 @@ function engine(on: any, store: Record<string, unknown> = {}, self = 'cli-elsewh
     return { value: undefined }
   })
   on('fs.read', (_: unknown, e: any) => {
+    asked.add(e.path)
     if (!disk[e.path]) throw new Error('ENOENT')
     return { value: disk[e.path].text }
   })
@@ -122,7 +126,8 @@ function engine(on: any, store: Record<string, unknown> = {}, self = 'cli-elsewh
     ran.push([...e.argv])
     const isIndexer = String(e.argv[2] ?? '').endsWith('sessionindex.py')
     let stdout = ''
-    if (isIndexer && e.argv[3] === '--search') {
+    if (String(e.argv[2] ?? '').endsWith('jobs.py')) stdout = JSON.stringify(jobsStatus ? { ...jobsStatus, at: Date.now() } : '')
+    else if (isIndexer && e.argv[3] === '--search') {
       searched.push(String(e.stdin ?? e.init?.stdin))
       stdout = JSON.stringify({ hits: [{ cli: 'cli-Old probe', count: 4, snip: '…the flaky timeout came back…' }], files: 5, ms: 3 })
     } else if (isIndexer && e.argv[3] === '--git') {
@@ -1240,6 +1245,99 @@ test('a session started in the wrong folder moves to another project, its subses
     await ui.unmount()
   } finally {
     INDEX.sessions = saved
+    for (const k of Object.keys(disk)) delete disk[k]
+  }
+})
+
+const HEAVY = [
+  { program: 'blender', args: '(^|\\s)(-b|--background)(\\s|$)', gpu: true, cores: 8 },
+  { program: 'nuke[\\d.v]*', args: '(^|\\s)-x(\\s|$)', cores: 8 },
+]
+
+test('only a listed heavy program, standing where a program stands, is a heavy job', () => {
+  const isHeavy = (c: string) => findHeavy(c, HEAVY)?.part
+  expect(isHeavy('blender -b scene.blend -a')).toBe('blender -b scene.blend -a')
+  expect(isHeavy('cd /c/work && FOO=1 timeout 600 "C:/Program Files/Blender/blender.exe" --background a.blend'))
+    .toBe('"C:/Program Files/Blender/blender.exe" --background a.blend')
+  expect(isHeavy('& "C:\\Program Files\\Nuke15.1v1\\Nuke15.1.exe" -x comp.nk')).toBeDefined()
+  // let through: its window, searches, texts, scripts handed over, the queue itself
+  for (const c of [
+    'blender scene.blend', 'grep -rn "blender -b" docs', 'echo "a; blender -b x"', 'git commit -m "run blender -b later"',
+    'cat > run.sh <<\'EOF\'\nblender -b a.blend\nEOF', "$t = @'\nblender -b a.blend\n'@\nWrite-Host $t",
+    'py -3 "C:/board/scripts/jobs.py" run --gpu --cores 8 -- blender -b a.blend', 'python gpu_wait.py --priority 3', 'claude plugin test .',
+  ]) expect(isHeavy(c)).toBeUndefined()
+  expect(findHeavy('blender -b a.blend', [])).toBeUndefined()
+  // redirections and variables stay with the command
+  const full = findHeavy('cd out && FOO=1 blender -b a.blend > log.txt 2>&1 | tail -5', HEAVY)!
+  expect(full.part).toBe('blender -b a.blend > log.txt 2>&1')
+  expect(refusal(full, 'jobs.py', '')).toContain('\nFOO=1 py -3 "jobs.py" run --gpu --cores 8 -- blender -b a.blend > log.txt 2>&1\n')
+  expect(refusal(findHeavy('blender -b a.blend', HEAVY)!, 'C:/board/scripts/jobs.py', 'My "session"'))
+    .toContain('py -3 "C:/board/scripts/jobs.py" run --gpu --cores 8 --session "My session" -- blender -b a.blend')
+})
+
+test('a heavy command around the queue is refused with the one to use; switched off, or anything else, it runs', async ($, on) => {
+  engine(on)
+  const shell: string[] = []
+  on('tool.call', (_: unknown, e: any) => {
+    shell.push(e.command)
+    return { result: { stdout: '', stderr: '', interrupted: false } }
+  })
+  for (const k of Object.keys(disk)) delete disk[k]
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await new Promise(done => setTimeout(done, 50))
+  const base = [...asked].find(p => p.endsWith('jobs.config.json'))!.replace('jobs.config.json', '')
+  disk[`${base}jobs.config.json`] = { text: JSON.stringify({ heavy: HEAVY }), mtimeMs: Date.now() }
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await new Promise(done => setTimeout(done, 50))
+  const refused = await $.tool.call({ tool: 'Bash', command: 'blender -b a.blend' } as any) as any
+  expect(refused.deny).toContain('run --gpu --cores 8')
+  expect(refused.deny).toContain('run_in_background')
+  await $.tool.call({ tool: 'Bash', command: 'git status' } as any)
+  expect(shell).toEqual(['git status'])
+  // switched off on the board, for every session
+  disk[[...asked].find(p => p.endsWith('jobs-status.json'))!] = { text: JSON.stringify({ guard: false }), mtimeMs: Date.now() }
+  await $.tool.call({ tool: 'Bash', command: 'blender -b a.blend' } as any)
+  expect(shell).toEqual(['git status', 'blender -b a.blend'])
+  for (const k of Object.keys(disk)) delete disk[k]
+})
+
+test('This PC shows the load and the job queue; arrows, cancel and pause go to the queue', async ($, on) => {
+  const job = (id: number, over: Record<string, unknown>) => ({
+    id, project: 'webapp', session: '', sid: '', name: `job ${id}`, gpu: false, cores: 4, priority: 3, state: 'waiting', why: '', code: null, since: NOW, ...over,
+  })
+  jobsStatus = {
+    load: { cpu: 91, ram: 26.1, ramTotal: 64, gpu: 40, vram: 2, vramTotal: 8 }, cores: 24, used: 8, paused: ['api'], guard: true,
+    jobs: [job(1, { state: 'running', gpu: true, cores: 8, sid: 'cli-Docs audit' }), job(2, { why: 'GPU busy', gpu: true }), job(3, {})],
+    last: [], other: [{ session: 'Elsewhere', job: 'a paint', priority: 3, state: 'waiting' }],
+  }
+  const clock = mock.clock(on, { now: Date.now() })
+  for (const k of Object.keys(disk)) delete disk[k]
+  try {
+    await start($, on, undefined, undefined, false)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await clock.advance(20_000)
+    // the load, high ones in the accent; the queue in words
+    expect((await ui.find({ type: 'Text', text: /^CPU 91%$/ }) as any)?.props?.color).toBe('#c9a26b')
+    expect((await ui.find({ type: 'Text', text: /^GPU 40%$/ }) as any)?.props?.color).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: '1 running, 2 waiting · 8 of 24 threads' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /GPU · 4 thr · GPU busy/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /other GPU queue · Elsewhere/ })).toBeDefined()
+    // a running one cannot be moved or cancelled; the first waiting one only down
+    expect(await ui.find({ key: 'jx-1' })).toBeUndefined()
+    expect(await ui.find({ key: 'jup-2' })).toBeUndefined()
+    ran.length = 0
+    await ui.press({ key: 'jup-3' })
+    await ui.press({ key: 'jx-2' })
+    await ui.press({ key: 'jp-webapp' })
+    await ui.press({ key: 'jp-api' })
+    await ui.press({ key: 'jobs-guard' })
+    expect(ran.filter(a => a[2]?.endsWith('jobs.py')).map(a => a.slice(3).join(' '))).toEqual(['up 3', 'cancel 2', 'pause webapp', 'resume api', 'guard off'])
+    // its session, by name, opens
+    await ui.press({ key: 'js-1' })
+    expect(ran.some(a => a.join(' ').endsWith('epitaxy/Docs audit'))).toBe(true)
+    await ui.unmount()
+  } finally {
+    jobsStatus = null
     for (const k of Object.keys(disk)) delete disk[k]
   }
 })

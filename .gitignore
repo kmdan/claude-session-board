@@ -2,5 +2,7 @@
 cache/
 # your own short names and colours for project folders
 projects.json
+# this machine's job queue: thread budget, another GPU queue, what counts as heavy
+jobs.config.json
 # written by Claude Code at every load: the API, and the tools connected on this machine
 .claude-plugin/types/

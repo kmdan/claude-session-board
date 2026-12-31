@@ -55,6 +55,32 @@ lot of sessions at once and lose track of them, ADHD brains included.
   conversation (about a second). **Enter** opens the best title match, else
   the best conversation hit.
 
+## Heavy jobs: one queue for this PC
+
+Many sessions rendering at once overload a machine, and two GPU jobs at once can
+hang a graphics driver. `scripts/jobs.py` is one queue for all of them:
+
+```
+py -3 scripts/jobs.py run --gpu --cores 8 --session "My session" -- blender -b scene.blend -a
+```
+
+It waits for its turn, runs the command below normal priority, prints its output and
+ends with its exit code. One GPU job at a time; the threads the running jobs declare
+stay within a budget (all but 8), which is what they say they use, not a hard cap. A
+job never outlives its launcher, so a crash gives its place back.
+
+- **This PC** on the board shows CPU, memory and GPU load, and what runs and waits.
+  ▲▼ change the order, ✕ cancels a waiting job, **Pause** holds a project's new jobs.
+- Name your heavy programs in `jobs.config.json` (git ignores it), and a session that
+  starts one around the queue is refused, with the command to use instead. The board
+  has the switch. Without the file nothing is refused:
+
+```json
+{ "cores": 24, "heavy": [{ "program": "blender", "args": "(^|\\s)(-b|--background)(\\s|$)", "gpu": true, "cores": 8 }] }
+```
+
+The other settings are described at the top of the script. Test: `py -3 scripts/test_jobs.py`.
+
 ## Privacy
 
 Everything stays on your machine. The board **reads** Claude Code's own session
