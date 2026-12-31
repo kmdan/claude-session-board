@@ -96,6 +96,30 @@ function listsOf(all: Sess[]) {
   return lists
 }
 
+// A main session started in one project whose work went to another belongs with
+// its work: when three quarters of its subsessions (every level, archived ones
+// too; five at least) run in one other project, that project. By main session
+// id. Two or three elsewhere are side jobs: on real data they moved six more.
+function homeProjects(src: Sess[]): Map<string, string> {
+  const byId = new Map(src.map(s => [s.id, s]))
+  const counts = new Map<string, Map<string, number>>()
+  for (const s of src) {
+    let top = s
+    for (let i = 0; i < 12 && top.parent && byId.has(top.parent); i += 1) top = byId.get(top.parent)!
+    if (top === s) continue
+    const c = counts.get(top.id) ?? new Map<string, number>()
+    c.set(s.project, (c.get(s.project) ?? 0) + 1)
+    counts.set(top.id, c)
+  }
+  const out = new Map<string, string>()
+  for (const [id, c] of counts) {
+    const total = [...c.values()].reduce((a, b) => a + b, 0)
+    const [project, n] = [...c].sort((a, b) => b[1] - a[1])[0]
+    if (n >= 5 && n >= total * 0.75 && project !== byId.get(id)!.project) out.set(id, project)
+  }
+  return out
+}
+
 // The sessions as the board files them: Tidy up's hidden ones counted as
 // archived (here only: the app keeps them), and the ones you moved under the
 // project you chose. Worked out once per list, hidden set and moves: the same
@@ -105,14 +129,17 @@ let hiddenMemo = { src: undefined as Sess[] | undefined, key: '', out: [] as Ses
 function withHidden(src: Sess[], hidden: Record<string, number>, moves: Record<string, string>): Sess[] {
   const key = `${Object.keys(hidden).sort().join(',')}|${Object.entries(moves).sort().join(',')}`
   if (hiddenMemo.src === src && hiddenMemo.key === key) return hiddenMemo.out
-  const out = key !== '|' ? src.map(s => {
+  const homes = homeProjects(src)
+  const out = src.map(s => {
     let o = s
-    // moved: filed under the chosen project; the folder's own is kept to show and to undo
-    if (moves[s.id] && moves[s.id] !== s.project) o = { ...o, project: moves[s.id], movedFrom: s.project }
+    // filed under the project you chose, else where most of its subsessions run;
+    // the folder's own is kept to show and to go back to
+    const project = moves[s.id] ?? homes.get(s.id) ?? s.project
+    if (project !== s.project) o = { ...o, project, movedFrom: s.project }
     // hidden only while it stays as it was: one that moves again (asks you, works) comes back
     if (hidden[s.id] && !s.archived && s.last <= hidden[s.id]) o = { ...o, archived: true, hidden: true }
     return o
-  }) : src
+  })
   hiddenMemo = { src, key, out }
   return out
 }

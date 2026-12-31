@@ -78,7 +78,10 @@ export function makeCards($: $T, d: Drawing) {
   // `path` names the parent's place on the board: a parent may be drawn twice.
   // Indented under its parent's title, as the app's sidebar lists them: no tree
   // marks, each level a step further in.
-  const subLine = (c: Sess, path: string, _isLast: boolean, indent = 4) => {
+  // One with subsessions of its own has its own ⌄, as in the sidebar.
+  const subLine = (c: Sess, path: string, indent: number, isExpanded: boolean) => {
+    const own = kidsOf.get(c.id) ?? []
+    const key = `kids-${path}>${c.id}`
     const working = isWorking(c, now)
     const asks = !working && asksYou(c)
     const cs = st(c)
@@ -98,6 +101,13 @@ export function makeCards($: $T, d: Drawing) {
             <Text wrap="truncate-end"> {c.title}</Text>
           </Button>
         </Box>
+        {own.length > 0 && (
+          <Box flexShrink={0}>
+            <Button key={`kx-${path}>${c.id}`} plain onPress={() => setUi(u => ({ ...u, shown: { ...u.shown, [key]: !isExpanded } }))}>
+              <Text dimColor>{isExpanded ? ' ⌃' : ' ⌄'} {own.length}</Text>
+            </Button>
+          </Box>
+        )}
         <Box flexShrink={0}>
           <Text color={asks ? ACCENT : undefined} dimColor={!asks} wrap="truncate-end"> {word ? `${word} · ` : ''}{ago(now - c.last)}</Text>
         </Box>
@@ -107,24 +117,30 @@ export function makeCards($: $T, d: Drawing) {
 
   // The subsessions worth a line unasked: those asking you or working always, then
   // others that moved in the last day, up to four in all, newest first. The one
-  // you are in always shows, however quiet: it is where the ◉ is.
+  // you are in always shows, however quiet: it is where the ◉ is. One whose own
+  // subsession is any of those counts too: a session deep down is never lost.
+  const anyInFamily = (c: Sess, test: (x: Sess) => boolean, depth = 0): boolean =>
+    test(c) || (depth < 6 && (kidsOf.get(c.id) ?? []).some(k => anyInFamily(k, test, depth + 1)))
   const liveKids = (s: Sess) => {
-    const isHere = (c: Sess) => !!here && c.id === here.id
-    const live = (kidsOf.get(s.id) ?? []).filter(c => isHere(c) || asksYou(c) || isWorking(c, now) || now - c.last < 86_400_000)
-    const isUrgent = (c: Sess) => isHere(c) || asksYou(c) || isWorking(c, now)
+    const isUrgent = (c: Sess) => anyInFamily(c, x => (!!here && x.id === here.id) || asksYou(x) || isWorking(x, now))
+    const live = (kidsOf.get(s.id) ?? []).filter(c => isUrgent(c) || anyInFamily(c, x => now - x.last < 86_400_000))
     const room = Math.max(0, 4 - live.filter(isUrgent).length)
     const others = live.filter(c => !isUrgent(c)).slice(0, room)
     return live.filter(c => isUrgent(c) || others.includes(c))
   }
 
   // A session's subsessions and theirs, a line each, each level indented further,
-  // as the app's own sidebar lists them. `skip`: one drawn as a card instead.
-  const familyLines = (s: Sess, path: string, indent: number, skip: (c: Sess) => boolean): ReturnType<typeof subLine>[] => {
-    const kids = (kidsOf.get(s.id) ?? []).filter(c => !skip(c))
-    return kids.flatMap((c, i) => [
-      subLine(c, path, i === kids.length - 1, indent),
-      ...(indent < 16 ? familyLines(c, `${path}>${c.id}`, indent + 3, skip) : []),
-    ])
+  // as the app's own sidebar lists them. `all`: every one, else the live ones.
+  // Each line's own ⌄ opens or folds what is under it; untouched, it follows the
+  // line above. `skip`: one drawn as a card instead.
+  const familyLines = (s: Sess, path: string, indent: number, all: boolean, skip: (c: Sess) => boolean = () => false): ReturnType<typeof subLine>[] => {
+    const kids = (all ? kidsOf.get(s.id) ?? [] : liveKids(s)).filter(c => !skip(c))
+    return kids.flatMap(c => {
+      const own = `${path}>${c.id}`
+      const byHand = ui.shown[`kids-${own}`]
+      const below = byHand === false || indent >= 16 ? [] : familyLines(c, own, indent + 3, byHand ?? all, skip)
+      return [subLine(c, path, indent, below.length > 0), ...below]
+    })
   }
 
   // Under a card: the live subsessions as lines, the rest behind one "N more".
@@ -160,9 +176,7 @@ export function makeCards($: $T, d: Drawing) {
             {card(hereKid, true, depth + 1, `${path}>${hereKid.id}`)}
           </Box>
         )}
-        {showAll
-          ? familyLines(s, path, 4, isHereKid)
-          : lines.map((c, i) => subLine(c, path, i === lines.length - 1 && !hasMore))}
+        {familyLines(s, path, 4, showAll, isHereKid)}
         {hasMore && (
           <Box marginLeft={4}>
             <Button key={`km-${path}`} plain onPress={() => setUi(u => ({ ...u, shown: { ...u.shown, [`kids-${path}`]: true } }))}>
@@ -354,14 +368,15 @@ export function makeCards($: $T, d: Drawing) {
                   {d.projectsByRecent.filter(p => p !== chipOf(s.project)).slice(0, 12).map(p => (
                     <Button key={`mvto-${path}-${p}`} variant="secondary" label={projectLabel(p)}
                       onPress={() => {
-                        background($, moveProject($, s.id, p === s.movedFrom ? null : p, s.title))
+                        background($, moveProject($, s.id, p, s.title))
                         setUi(u => ({ ...u, shown: { ...u.shown, [`mv-${path}`]: false } }))
                       }} />
                   ))}
                   {s.movedFrom && (
                     <Button key={`mvback-${path}`} variant="secondary" label={`Back to ${projectLabel(s.movedFrom)}`}
                       onPress={() => {
-                        background($, moveProject($, s.id, null, s.title))
+                        // pinned there, or its subsessions' project would take it again
+                        background($, moveProject($, s.id, s.movedFrom!, s.title))
                         setUi(u => ({ ...u, shown: { ...u.shown, [`mv-${path}`]: false } }))
                       }} />
                   )}
@@ -379,9 +394,7 @@ export function makeCards($: $T, d: Drawing) {
   // a card, which draws its own).
   const subLines = (s: Sess) => {
     if (ui.open === s.id) return null
-    if (ui.shown[`kids-${s.id}`]) return familyLines(s, s.id, 4, () => false)
-    const lines = liveKids(s)
-    return lines.map((c, i) => subLine(c, s.id, i === lines.length - 1))
+    return familyLines(s, s.id, 4, !!ui.shown[`kids-${s.id}`])
   }
 
   // One quiet line for a session you need not act on (working, moved today,

@@ -1235,7 +1235,70 @@ test('a session started in the wrong folder moves to another project, its subses
     await ui.press({ key: 'u-Wrong place' })
     await ui.press({ key: 'mv-Wrong place' })
     await ui.press({ key: 'mvback-Wrong place' })
-    expect(store.moves).toEqual({})
+    expect(store.moves).toEqual({ 'Wrong place': 'webapp' })
+    expect(await sectionOf('')).toEqual(['webapp', 'mobile'])
+    await ui.unmount()
+  } finally {
+    INDEX.sessions = saved
+    for (const k of Object.keys(disk)) delete disk[k]
+  }
+})
+
+test('a session in a session in a session shows nested, each level with its own ⌄', async ($, on) => {
+  const saved = INDEX.sessions
+  const old = NOW - 20 * 24 * H
+  INDEX.sessions = [
+    sess('Main', { last: NOW - H }),
+    sess('Talks', { parent: 'Main', last: old }),
+    sess('Deep and asking', { parent: 'Talks', last: NOW - H, appStatus: 'blocked' }),
+    sess('Deep and quiet', { parent: 'Talks', last: old }),
+  ] as any
+  for (const k of Object.keys(disk)) delete disk[k]
+  try {
+    await start($, on)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    // unasked: the one deep down that asks, under its quiet parent; not its quiet sibling
+    expect(await ui.find({ key: 'sl-Main>Talks' })).toBeDefined()
+    expect(await ui.find({ key: 'sl-Main>Talks>Deep and asking' })).toBeDefined()
+    expect(await ui.find({ key: 'sl-Main>Talks>Deep and quiet' })).toBeUndefined()
+    // the middle one folds and opens by itself
+    await ui.press({ key: 'kx-Main>Talks' })
+    expect(await ui.find({ key: 'sl-Main>Talks>Deep and asking' })).toBeUndefined()
+    await ui.press({ key: 'kx-Main>Talks' })
+    expect(await ui.find({ key: 'sl-Main>Talks>Deep and asking' })).toBeDefined()
+    expect(await ui.find({ key: 'sl-Main>Talks>Deep and quiet' })).toBeDefined()
+    // a session with nothing under it has no ⌄
+    expect(await ui.find({ key: 'kx-Main>Talks>Deep and quiet' })).toBeUndefined()
+    await ui.unmount()
+  } finally {
+    INDEX.sessions = saved
+    for (const k of Object.keys(disk)) delete disk[k]
+  }
+})
+
+test('a session whose subsessions mostly run in another project is filed there by itself; a few side jobs do not move it', async ($, on) => {
+  const saved = INDEX.sessions
+  INDEX.sessions = [
+    sess('Began here', { project: 'webapp', last: NOW - 3 * H }),
+    ...[1, 2, 3, 4, 5].map(i => sess(`Work ${i}`, { project: 'mobile', parent: i === 1 ? 'Began here' : 'Work 1' })),
+    sess('Stray', { project: 'webapp', parent: 'Began here' }),
+    // a few side jobs elsewhere do not move a session
+    sess('Stays', { project: 'webapp', last: NOW - 2 * H }),
+    ...[1, 2, 3, 4].map(i => sess(`Side ${i}`, { project: 'mobile', parent: 'Stays' })),
+  ] as any
+  for (const k of Object.keys(disk)) delete disk[k]
+  try {
+    await start($, on)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    const sectionKeys = async (project: string) => {
+      const found = await ui.find({ key: `s-proj-${project}` }) as any
+      return found?.text ?? ''
+    }
+    expect(await sectionKeys('mobile')).toContain('Began here')
+    expect(await sectionKeys('webapp')).not.toContain('Began here')
+    // its subsession in the old project follows it, and is not listed on its own
+    expect(await ui.find({ key: 'row-Stray' })).toBeUndefined()
+    expect(await sectionKeys('webapp')).toContain('Stays')
     await ui.unmount()
   } finally {
     INDEX.sessions = saved
